@@ -1450,6 +1450,14 @@ async fn nostr_server(
                                     if s.needs_historical_events() {
                                         // start a database query.  this spawns a blocking database query on a worker thread.
                                         repo.query_subscription(s, cid.clone(), query_tx.clone(), abandon_query_rx).await.ok();
+                                    } else {
+                                        // every filter has limit:0, so there are no stored events to wait for.
+                                        let subesc = s.id.replace('"', "");
+                                        if ws_stream.send(Message::Text(format!("[\"EOSE\",\"{subesc}\"]"))).await.is_err() {
+                                            debug!("failed to send message, closing connection (cid: {})", cid);
+                                            metrics.disconnects.with_label_values(&["send_error"]).inc();
+                                            break;
+                                        }
                                     }
                                 },
                                 Err(e) => {

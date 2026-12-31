@@ -78,3 +78,30 @@ async fn publish_test() -> Result<()> {
     let _res = relay.shutdown_tx.send(());
     Ok(())
 }
+
+#[tokio::test]
+async fn limit_zero_gets_eose_and_stays_subscribed() -> Result<()> {
+    let relay = common::start_relay()?;
+    common::wait_for_healthy_relay(&relay).await?;
+    let (mut ws, _res) = connect_async(format!("ws://localhost:{}", relay.port)).await?;
+    ws.send(r#"["REQ","new",{"kinds":[1],"limit":0}]"#.into())
+        .await?;
+    let eose = tokio::time::timeout(Duration::from_secs(5), ws.next()).await?;
+    assert_eq!(eose.unwrap()?.to_text()?, r#"["EOSE","new"]"#);
+
+    // events published afterwards are still delivered
+    let event = r#"["EVENT", {"content": "hello world","created_at": 1691239763,
+      "id":"f3ce6798d70e358213ebbeba4886bbdfacf1ecfd4f65ee5323ef5f404de32b86",
+      "kind": 1,
+      "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+      "sig": "30ca29e8581eeee75bf838171dec818af5e6de2b74f5337de940f5cc91186534c0b20d6cf7ad1043a2c51dbd60b979447720a471d346322103c83f6cb66e4e98",
+      "tags": []}]"#;
+    ws.send(event.into()).await?;
+    let mut delivered = false;
+    while !delivered {
+        let msg = tokio::time::timeout(Duration::from_secs(5), ws.next()).await?;
+        delivered = msg.unwrap()?.to_text()?.starts_with(r#"["EVENT","new","#);
+    }
+    let _res = relay.shutdown_tx.send(());
+    Ok(())
+}
